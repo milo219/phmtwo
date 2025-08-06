@@ -1,0 +1,281 @@
+
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Dynamic Image/PDF Viewer</title>
+  <style>
+    #container-wrapper {
+      width: 100vw;
+      height: 100vh;
+      overflow: scroll;
+      border: 1px solid #ccc;
+    }
+    #container {
+      width: 5000px;
+      height: 5000px;
+      background: #f5f5f5;
+    }
+  </style>
+  <!-- Konva -->
+  <script src="https://unpkg.com/konva@9/konva.min.js"></script>
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+</head>
+<body>
+
+<h2>Upload Images/PDF</h2>
+<div>
+  Min: <input type="number" id="min" value="600">
+  Max: <input type="number" id="max" value="700">
+</div>
+
+<div id="uploads">
+  <label>Upload Image A: <input type="file" onchange="handleUpload(this)"></label>
+  <label>Upload Image B: <input type="file" onchange="handleUpload(this)"></label>
+</div>
+
+<div>
+  <label>Target: <input type="number" id="target" value="650"></label>
+  <button onclick="goToTarget()">Go</button>
+</div>
+
+<div>
+  <label>Range Min: <input type="number" id="rangeMin" value="610"></label>
+  <label>Range Max: <input type="number" id="rangeMax" value="640"></label>
+  <button onclick="fitRange()">Fit Range</button>
+</div>
+
+<div id="container-wrapper">
+  <div id="container"></div>
+</div>
+
+<script>
+// ===== GLOBAL VAR =====
+const minInput = document.getElementById('min');
+const maxInput = document.getElementById('max');
+const targetInput = document.getElementById('target');
+const rangeMinInput = document.getElementById('rangeMin');
+const rangeMaxInput = document.getElementById('rangeMax');
+const uploadsDiv = document.getElementById('uploads');
+
+let nextCharCode = 'C'.charCodeAt(0);
+let uploadedImages = [];
+let lastImage = null;
+
+const tinggiKanvasPx = 5000;
+const panjangDiKanvasPx = 5000;
+const containerWrapper = document.getElementById('container-wrapper');
+
+// ===== KONVA STAGE =====
+const stage = new Konva.Stage({
+  container: 'container',
+  width: panjangDiKanvasPx,
+  height: tinggiKanvasPx,
+});
+const layer = new Konva.Layer();
+stage.add(layer);
+
+// ===== DRAW GRID =====
+[minInput, maxInput].forEach(input => {
+  input.addEventListener('input', drawGrid);
+});
+drawGrid();
+
+function drawGrid() {
+  const min = parseInt(minInput.value, 10);
+  const max = parseInt(maxInput.value, 10);
+  if (isNaN(min) || isNaN(max) || min >= max) return;
+
+  const totalMeter = max - min;
+  const pxPerMeterVertical = tinggiKanvasPx / totalMeter;
+
+  // hapus grid lama
+  layer.find('.grid').forEach(node => node.destroy());
+
+  const interval = 10;
+  for (let i = 0; i <= totalMeter; i++) {
+    const y = i * pxPerMeterVertical;
+    layer.add(new Konva.Line({
+      name: 'grid',
+      points: [50, y, panjangDiKanvasPx + 50, y],
+      stroke: '#ddd',
+      strokeWidth: 1,
+    }));
+    if ((min + i) % interval === 0) {
+      layer.add(new Konva.Text({
+        name: 'grid',
+        x: 5,
+        y: y - 6,
+        text: `${min + i}`,
+        fontSize: 12,
+        fill: 'black',
+      }));
+    }
+  }
+
+  // garis ruler kiri
+  layer.add(new Konva.Line({
+    name: 'grid',
+    points: [50, 0, 50, tinggiKanvasPx],
+    stroke: '#000',
+    strokeWidth: 1,
+  }));
+
+  layer.draw();
+}
+
+// ===== GO TO TARGET =====
+function goToTarget() {
+  const val = parseInt(targetInput.value, 10);
+  if (!isNaN(val)) scrollToTarget(val);
+}
+
+function scrollToTarget(value) {
+  const min = parseInt(minInput.value, 10);
+  const max = parseInt(maxInput.value, 10);
+  if (isNaN(min) || isNaN(max) || value < min || value > max) return;
+
+  const totalMeter = max - min;
+  const pxPerMeterVertical = tinggiKanvasPx / totalMeter;
+  const yPos = (value - min) * pxPerMeterVertical;
+
+  containerWrapper.scrollTo({
+    top: yPos - containerWrapper.clientHeight / 2,
+    behavior: "smooth"
+  });
+
+  // hapus marker lama
+  layer.find('.marker').forEach(n => n.destroy());
+
+  // garis merah marker
+  const line = new Konva.Line({
+    name: 'marker',
+    points: [0, yPos, panjangDiKanvasPx, yPos],
+    stroke: 'red',
+    strokeWidth: 2,
+    dash: [10, 5]
+  });
+  layer.add(line);
+  layer.draw();
+}
+
+// ===== HANDLE UPLOAD =====
+function handleUpload(input) {
+  if (input.files.length > 0 && !input.dataset.next) {
+    const file = input.files[0];
+    const fileURL = URL.createObjectURL(file);
+
+    if (file.type === "application/pdf") {
+      // render PDF (halaman 1)
+      const loadingTask = pdfjsLib.getDocument(fileURL);
+      loadingTask.promise.then(pdf => {
+        pdf.getPage(1).then(page => {
+          const viewport = page.getViewport({ scale: 2 });
+          const canvas = document.createElement("canvas");
+          const context = canvas.getContext("2d");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+
+          page.render({ canvasContext: context, viewport: viewport }).promise.then(() => {
+            const img = new Image();
+            img.onload = function () {
+              addImageToLayer(img, input);
+            };
+            img.src = canvas.toDataURL();
+          });
+        });
+      });
+    } else {
+      // upload gambar biasa
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        const imageObj = new Image();
+        imageObj.onload = function () {
+          addImageToLayer(imageObj, input);
+        };
+        imageObj.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // tambah input baru
+    const nextLabel = String.fromCharCode(nextCharCode++);
+    const newInput = document.createElement('label');
+    newInput.innerHTML = `Upload Image ${nextLabel}: <input type="file" onchange="handleUpload(this)">`;
+    uploadsDiv.appendChild(newInput);
+
+    input.dataset.next = "true";
+  }
+}
+
+// ===== ADD IMAGE TO LAYER =====
+function addImageToLayer(img, input) {
+  // Scale supaya tinggi = 5000 px
+  const scaleFactor = tinggiKanvasPx / img.height;
+
+  const konvaImage = new Konva.Image({
+    image: img,
+    x: 60,
+    y: 0,
+    scaleX: scaleFactor,
+    scaleY: scaleFactor,
+    opacity: 0.8,
+    draggable: true
+  });
+
+  const tr = new Konva.Transformer({ nodes: [konvaImage] });
+
+  layer.add(konvaImage);
+  layer.add(tr);
+  layer.draw();
+
+  uploadedImages.push({ konvaImage, tr, input });
+  lastImage = konvaImage;
+
+  // tombol delete
+  const deleteBtn = document.createElement("button");
+  deleteBtn.textContent = "Delete";
+  deleteBtn.onclick = () => {
+    konvaImage.destroy();
+    tr.destroy();
+    layer.draw();
+    input.parentNode.remove();
+    deleteBtn.remove();
+    uploadedImages = uploadedImages.filter(obj => obj.konvaImage !== konvaImage);
+  };
+  input.parentNode.appendChild(deleteBtn);
+}
+
+// ===== FIT RANGE =====
+function fitRange() {
+  if (!lastImage) {
+    alert("Upload image dulu!");
+    return;
+  }
+  const minVal = parseInt(rangeMinInput.value, 10);
+  const maxVal = parseInt(rangeMaxInput.value, 10);
+  const min = parseInt(minInput.value, 10);
+  const max = parseInt(maxInput.value, 10);
+
+  if (isNaN(minVal) || isNaN(maxVal) || isNaN(min) || isNaN(max)) return;
+
+  const totalMeter = max - min;
+  const pxPerMeterVertical = tinggiKanvasPx / totalMeter;
+
+  const range = maxVal - minVal;
+  const rangePx = range * pxPerMeterVertical;
+
+  const frameHeight = containerWrapper.clientHeight;
+  const scaleY = frameHeight / rangePx;
+
+  lastImage.scale({ x: lastImage.scaleX(), y: scaleY });
+
+  const offsetY = (minVal - min) * pxPerMeterVertical;
+  lastImage.y(-offsetY * scaleY);
+
+  layer.draw();
+}
+</script>
+
+</body>
+</html>
